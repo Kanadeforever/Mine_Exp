@@ -144,37 +144,40 @@ class AppCore(QObject):
         self._auto_save_timer.stop()
         logger.info("Auto save stopped")
 
-    def _take_snapshot(self) -> str:
-        """获取当前窗口状态的 JSON 快照（用于比较变化）"""
+    def _take_snapshot(self, windows: list[dict] | None = None) -> str:
+        """按窗口分组比较状态，忽略枚举顺序和临时分组编号。"""
         try:
-            windows = sm.get_open_windows()
-            return json.dumps(windows, ensure_ascii=False, sort_keys=True)
+            if windows is None:
+                windows = sm.get_open_windows(strict=True)
+            groups = {}
+            for index, window in enumerate(windows):
+                gid = window.get("GroupId", ("ungrouped", index))
+                item = {key: value for key, value in window.items() if key != "GroupId"}
+                groups.setdefault(gid, []).append(
+                    json.dumps(item, ensure_ascii=False, sort_keys=True))
+            normalized = sorted(sorted(items) for items in groups.values())
+            return json.dumps(normalized, ensure_ascii=False)
         except Exception as e:
             logger.warning("Failed to take auto-save snapshot: %s", e)
             return ""
 
     def _auto_save(self):
-        """自动保存定时回调：检测窗口变化，如有变化则自动保存"""
+        """仅保存发生变化的非空窗口状态，检测和写入使用同一次采集。"""
         try:
-            snapshot = self._take_snapshot()
+            windows = sm.get_open_windows(strict=True)
+            snapshot = self._take_snapshot(windows)
             if not snapshot:
                 return
-
-            # 与上次快照比较
+            if not windows:
+                self._last_snapshot = snapshot
+                return
             if snapshot == self._last_snapshot:
                 return
 
-            # 窗口有变化 → 保存
             name = AUTOSAVE_SESSION_PREFIX + sm.generate_session_name()
-            count = sm.save_session(name)
-
-            # 更新快照
+            count = sm.save_session(name, windows=windows)
             self._last_snapshot = snapshot
-
-            # 日志记录（不弹通知）
             logger.info("Auto saved: %s (%d windows)", name, count)
-
-            # 清理旧自动保存会话
             self._cleanup_old_autosaves()
         except Exception as e:
             logger.exception("Auto_save_error: %s", e)

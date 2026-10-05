@@ -623,7 +623,7 @@ def generate_session_name() -> str:
 
 # ─── 核心 API ──────────────────────────────────────────
 
-def get_open_windows() -> list[dict]:
+def get_open_windows(*, strict: bool = False) -> list[dict]:
     """
     获取所有打开的 Explorer 窗口信息。
     对应 Get-ExplorerSessions.ps1
@@ -670,16 +670,20 @@ def get_open_windows() -> list[dict]:
                 continue
             except Exception as e:
                 logger.warning("Error reading window info: %s", e)
+                if strict:
+                    raise
                 continue
     except Exception as e:
         logger.error("Failed to enumerate Explorer windows: %s", e)
+        if strict:
+            raise
     finally:
         if com_initialized:
             pythoncom.CoUninitialize()
     return results
 
 
-def save_session(name: str | None = None) -> int:
+def save_session(name: str | None = None, *, windows: list[dict] | None = None) -> int:
     """
     保存当前 Explorer 窗口状态。
     对应 Save-Session.ps1
@@ -688,7 +692,7 @@ def save_session(name: str | None = None) -> int:
     if name is None:
         name = generate_session_name()
     SESSION_DIR.mkdir(parents=True, exist_ok=True)
-    data = get_open_windows()
+    data = get_open_windows() if windows is None else windows
     path = session_path(name)
     try:
         path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
