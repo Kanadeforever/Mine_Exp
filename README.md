@@ -12,9 +12,9 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Python-3.10%2B-blue" alt="Python 3.10+" />
+  <img src="https://img.shields.io/badge/Python-3.10–3.15-blue" alt="Python 3.10–3.15" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0078d7" alt="Windows" />
-  <img src="https://img.shields.io/badge/GUI-PyQt6-41cd52" alt="PyQt6" />
+  <img src="https://img.shields.io/badge/GUI-PySide6-41cd52" alt="PySide6" />
 </p>
 
 ---
@@ -48,9 +48,9 @@
 ## Requirements
 
 - **OS**: Windows 10 or Windows 11
-- **Python**: 3.10 or later
+- **Python**: 3.10–3.15
 - **Dependencies** (auto-installed):
-  - `PyQt6` — GUI framework (system tray, dialogs)
+  - `PySide6` 6.12.1 — GUI framework (system tray, dialogs)
   - `pywin32` — Windows COM interface (Shell.Application)
   - `ctypes` — Win32 API (global hotkeys, window positioning)
 
@@ -205,8 +205,8 @@ pytest tests/ -v
 
 | Technology | Purpose |
 |------------|---------|
-| Python 3.10+ | Main language |
-| PyQt6 | GUI framework (tray, dialogs) |
+| Python 3.10–3.15 | Main language |
+| PySide6 | GUI framework (tray, dialogs) |
 | pywin32 | Windows COM (Shell.Application) |
 | ctypes / Win32 API | Global hotkeys, window positioning |
 | configparser | INI file parsing |

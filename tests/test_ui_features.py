@@ -6,10 +6,10 @@ from types import SimpleNamespace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QApplication, QDialog, QListWidgetItem, QSystemTrayIcon
+from PySide6.QtCore import QObject, QThread, Qt
+from PySide6.QtWidgets import QApplication, QDialog, QListWidgetItem, QSystemTrayIcon
 
-from app.app_core import AppCore
+from app.app_core import AppCore, sm
 from app.manage_dialog import ManageDialog
 
 
@@ -71,3 +71,44 @@ def test_tray_double_click_opens_restore_menu_only_for_double_click():
 
     AppCore._on_tray_activated(core, QSystemTrayIcon.ActivationReason.DoubleClick)
     assert calls == ["opened"]
+
+
+@pytest.mark.parametrize("indices", [None, [2]])
+@pytest.mark.parametrize("fails", [False, True])
+def test_restore_worker_delivers_one_result_on_gui_thread(qapp, monkeypatch, indices, fails):
+    calls = []
+    core = AppCore.__new__(AppCore)
+    QObject.__init__(core)
+    core._lang_mgr = _FakeLanguageManager()
+    core._worker = None
+
+    def restore(*args, progress_callback, cancel_check):
+        assert args == (("session-1",) if indices is None else ("session-1", indices))
+        assert not cancel_check()
+        progress_callback(1, 0, "progress")
+        if fails:
+            raise sm.SessionError("restore failed")
+        return 1, 0, []
+
+    def record(progress, *args):
+        calls.append((QThread.currentThread(), args))
+        if args[-1] != "progress":
+            progress.close()
+
+    monkeypatch.setattr(core, "_on_restore_progress", record)
+    monkeypatch.setattr(core, "_on_restore_done", record)
+    monkeypatch.setattr(core, "_on_restore_error", record)
+
+    if indices is None:
+        monkeypatch.setattr(sm, "restore_session", restore)
+        core._restore("session-1")
+    else:
+        monkeypatch.setattr(sm, "restore_windows_from_session", restore)
+        core._restore_partial("session-1", indices)
+
+    assert core._worker.wait(5000)
+    qapp.processEvents()
+
+    result = ("session-1", "restore failed") if fails else ("session-1", 1, 0, [])
+    assert calls == [(qapp.thread(), (1, 0, "progress")), (qapp.thread(), result)]
+    assert core._worker is None

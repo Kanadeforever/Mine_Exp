@@ -6,7 +6,7 @@ Win32 全局热键注册管理。
 import ctypes
 import ctypes.wintypes
 
-from PyQt6.QtCore import QAbstractNativeEventFilter
+from PySide6.QtCore import QAbstractNativeEventFilter
 
 from app.logger import get_logger
 
@@ -131,9 +131,8 @@ class WinHotkeyFilter(QAbstractNativeEventFilter):
         self.hk_manager = hk_manager
 
     def nativeEventFilter(self, eventType, message):
-        if eventType == b"windows_generic_MSG":
-            msg_ptr = int(message.__int__())
-            msg = ctypes.wintypes.MSG.from_address(msg_ptr)
+        if bytes(eventType) == b"windows_generic_MSG":
+            msg = ctypes.wintypes.MSG.from_address(int(message))
             if msg.message == WM_HOTKEY:
                 hkid = msg.wParam
                 self.hk_manager.dispatch(hkid)

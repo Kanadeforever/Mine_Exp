@@ -3,13 +3,13 @@ settings_dialog.py
 设置对话框（语言、热键配置、自动保存）
 """
 
-from PyQt6.QtWidgets import (
+from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QFormLayout,
     QTabWidget, QWidget, QLabel, QComboBox, QPushButton,
     QCheckBox, QSpinBox,
 )
-from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QLineEdit
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QLineEdit
 
 from app.language_manager import LanguageManager
 from app.logger import get_logger

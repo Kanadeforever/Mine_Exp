@@ -13,9 +13,9 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Python-3.10%2B-blue" alt="Python 3.10+" />
+  <img src="https://img.shields.io/badge/Python-3.10–3.15-blue" alt="Python 3.10–3.15" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0078d7" alt="Windows" />
-  <img src="https://img.shields.io/badge/GUI-PyQt6-41cd52" alt="PyQt6" />
+  <img src="https://img.shields.io/badge/GUI-PySide6-41cd52" alt="PySide6" />
 </p>
 
 ---
@@ -49,9 +49,9 @@
 ## 系统要求
 
 - **操作系统**：Windows 10 或 Windows 11
-- **Python**：3.10 或更高版本
+- **Python**：3.10–3.15
 - **依赖库**（自动安装）：
-  - `PyQt6` — GUI 框架（系统托盘、对话框）
+  - `PySide6` 6.12.1 — GUI 框架（系统托盘、对话框）
   - `pywin32` — Windows COM 接口（Shell.Application）
   - `ctypes` — Win32 API（全局热键、窗口定位）
 
@@ -206,8 +206,8 @@ pytest tests/ -v
 
 | 技术 | 用途 |
 |------|------|
-| Python 3.10+ | 主语言 |
-| PyQt6 | GUI 框架（托盘、对话框） |
+| Python 3.10–3.15 | 主语言 |
+| PySide6 | GUI 框架（托盘、对话框） |
 | pywin32 | Windows COM（Shell.Application） |
 | ctypes / Win32 API | 全局热键、窗口定位 |
 | configparser | INI 文件解析 |

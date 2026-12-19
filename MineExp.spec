@@ -22,6 +22,8 @@ a = Analysis(
     hooksconfig={},
     runtime_hooks=[],
     excludes=[
+        # PySide6 初始化时会尝试导入 QtNetwork 来预加载 OpenSSL。
+        "PySide6.QtNetwork",
         # Shell.Application 使用动态 COM；不需要 makepy/PythonWin 的类型库生成界面。
         "win32com.client.makepy",
         "win32com.client.selecttlb",
@@ -39,25 +41,30 @@ def keep_runtime_file(entry):
     name = entry[0].replace("\\", "/").lower()
 
     # 应用使用自己的 ini 翻译，未加载 Qt .qm 翻译包。
-    if name.startswith("pyqt6/qt6/translations/"):
+    if name.startswith("pyside6/translations/"):
         return False
 
     # 仅运行在 Windows 桌面；保留平台插件和原生 Windows 11 样式。
-    if name.startswith("pyqt6/qt6/plugins/"):
+    if name.startswith("pyside6/plugins/"):
         return name in {
-            "pyqt6/qt6/plugins/platforms/qwindows.dll",
-            "pyqt6/qt6/plugins/styles/qmodernwindowsstyle.dll",
+            "pyside6/plugins/platforms/qwindows.dll",
+            "pyside6/plugins/styles/qmodernwindowsstyle.dll",
+        }
+
+    # 分析阶段还会收集被裁掉的插件依赖，例如虚拟键盘所需的 Qt Quick。
+    if name.startswith("pyside6/qt6") and name.endswith(".dll"):
+        return name in {
+            "pyside6/qt6core.dll",
+            "pyside6/qt6gui.dll",
+            "pyside6/qt6widgets.dll",
         }
 
     return name not in {
         # Qt Core 在 Windows 上使用系统 ICU。禁止从 PATH 误收集 Poppler 等第三方 ICU。
         "icudt78.dll",
         "icuuc.dll",
-        # 本项目不使用 Qt PDF、SVG、网络或 OpenGL/Qt Quick 渲染。
-        "pyqt6/qt6/bin/opengl32sw.dll",
-        "pyqt6/qt6/bin/qt6network.dll",
-        "pyqt6/qt6/bin/qt6pdf.dll",
-        "pyqt6/qt6/bin/qt6svg.dll",
+        # 本项目不使用软件 OpenGL 渲染。
+        "pyside6/opengl32sw.dll",
     }
 
 

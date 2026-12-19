@@ -20,8 +20,8 @@ if "--console" in sys.argv:
         sys._console_allocated = True
     sys.argv.remove("--console")
 
-from PyQt6.QtWidgets import QApplication
-from PyQt6.QtGui import QIcon
+from PySide6.QtWidgets import QApplication
+from PySide6.QtGui import QIcon
 from app.logger import get_logger
 from app.config_manager import BASE_DIR, init_resources
 from app.app_core import AppCore

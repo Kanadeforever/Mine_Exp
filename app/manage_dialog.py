@@ -18,13 +18,13 @@ manage_dialog.py
   - 删除按钮：从 JSON 中移除选中的窗口条目
 """
 
-from PyQt6.QtWidgets import (
+from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel,
     QListWidget, QPushButton, QMessageBox, QInputDialog,
     QAbstractItemView, QListWidgetItem,
 )
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeySequence, QShortcut
 
 import json
 import re

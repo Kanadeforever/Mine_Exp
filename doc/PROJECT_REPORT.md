@@ -11,7 +11,7 @@ Mine Exp 是一个 Windows 桌面工具，用于保存和恢复文件资源管�
 | 属性 | 值 |
 |------|-----|
 | 语言 | Python 3.10+ |
-| GUI | PyQt6 |
+| GUI | PySide6 6.12.1 |
 | Windows COM | pywin32（Shell.Application） |
 | 打包 | PyInstaller（单文件 exe，~40MB） |
 | 测试 | pytest（45 项用例） |

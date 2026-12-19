@@ -6,12 +6,12 @@ app_core.py
 import atexit
 import json
 
-from PyQt6.QtWidgets import (
+from PySide6.QtWidgets import (
     QApplication, QSystemTrayIcon, QMenu,
     QMessageBox, QWidget, QStyle, QProgressDialog,
 )
-from PyQt6.QtCore import Qt, QTimer, QThread, pyqtSignal, QObject
-from PyQt6.QtGui import QIcon
+from PySide6.QtCore import Qt, QTimer, QThread, Signal, Slot, QObject
+from PySide6.QtGui import QIcon
 
 from app.language_manager import LanguageManager
 from app import session_manager as sm
@@ -31,9 +31,9 @@ logger = get_logger(__name__)
 
 class RestoreWorker(QThread):
     """异步恢复工作线程（恢复整个会话）"""
-    progress = pyqtSignal(int, int, str)
-    finished = pyqtSignal(int, int, list)
-    error = pyqtSignal(str)
+    progress = Signal(int, int, str)
+    restored = Signal(int, int, list)
+    error = Signal(str)
 
     def __init__(self, session_name: str):
         super().__init__()
@@ -46,7 +46,7 @@ class RestoreWorker(QThread):
                 progress_callback=lambda s, f, p: self.progress.emit(s, f, p),
                 cancel_check=self.isInterruptionRequested,
             )
-            self.finished.emit(succ, fail, failed_paths)
+            self.restored.emit(succ, fail, failed_paths)
         except sm.SessionError as e:
             self.error.emit(str(e))
         except Exception as e:
@@ -56,9 +56,9 @@ class RestoreWorker(QThread):
 
 class RestorePartialWorker(QThread):
     """异步恢复工作线程（恢复会话中部分窗口）"""
-    progress = pyqtSignal(int, int, str)
-    finished = pyqtSignal(int, int, list)
-    error = pyqtSignal(str)
+    progress = Signal(int, int, str)
+    restored = Signal(int, int, list)
+    error = Signal(str)
 
     def __init__(self, session_name: str, indices: list[int]):
         super().__init__()
@@ -73,7 +73,7 @@ class RestorePartialWorker(QThread):
                 progress_callback=lambda s, f, p: self.progress.emit(s, f, p),
                 cancel_check=self.isInterruptionRequested,
             )
-            self.finished.emit(succ, fail, failed_paths)
+            self.restored.emit(succ, fail, failed_paths)
         except sm.SessionError as e:
             self.error.emit(str(e))
         except Exception as e:
@@ -328,7 +328,7 @@ class AppCore(QObject):
 
     def _restore(self, name: str):
         """使用 QThread 异步恢复 + 进度对话框"""
-        if self._worker is not None and self._worker.isRunning():
+        if self._worker is not None:
             logger.warning("Restore already in progress, ignoring request")
             return
 
@@ -344,19 +344,22 @@ class AppCore(QObject):
 
         self._worker = RestoreWorker(name)
         self._worker.progress.connect(
-            lambda s, f, p: self._on_restore_progress(progress, s, f, p))
-        self._worker.finished.connect(
-            lambda s, f, fps: self._on_restore_done(progress, name, s, f, fps))
+            lambda s, f, p: self._on_restore_progress(progress, s, f, p),
+            Qt.ConnectionType.QueuedConnection)
+        self._worker.restored.connect(
+            lambda s, f, fps: self._on_restore_done(progress, name, s, f, fps),
+            Qt.ConnectionType.QueuedConnection)
         self._worker.error.connect(
-            lambda e: self._on_restore_error(progress, name, e))
+            lambda e: self._on_restore_error(progress, name, e),
+            Qt.ConnectionType.QueuedConnection)
+        self._worker.finished.connect(self._on_restore_worker_finished)
         self._worker.finished.connect(self._worker.deleteLater)
-        self._worker.error.connect(self._worker.deleteLater)
         progress.canceled.connect(self._on_restore_cancel)
         self._worker.start()
 
     def _restore_partial(self, name: str, indices: list[int]):
         """使用 QThread 异步恢复部分窗口 + 进度对话框"""
-        if self._worker is not None and self._worker.isRunning():
+        if self._worker is not None:
             logger.warning("Restore already in progress, ignoring request")
             return
 
@@ -372,15 +375,22 @@ class AppCore(QObject):
 
         self._worker = RestorePartialWorker(name, indices)
         self._worker.progress.connect(
-            lambda s, f, p: self._on_restore_progress(progress, s, f, p))
-        self._worker.finished.connect(
-            lambda s, f, fps: self._on_restore_done(progress, name, s, f, fps))
+            lambda s, f, p: self._on_restore_progress(progress, s, f, p),
+            Qt.ConnectionType.QueuedConnection)
+        self._worker.restored.connect(
+            lambda s, f, fps: self._on_restore_done(progress, name, s, f, fps),
+            Qt.ConnectionType.QueuedConnection)
         self._worker.error.connect(
-            lambda e: self._on_restore_error(progress, name, e))
+            lambda e: self._on_restore_error(progress, name, e),
+            Qt.ConnectionType.QueuedConnection)
+        self._worker.finished.connect(self._on_restore_worker_finished)
         self._worker.finished.connect(self._worker.deleteLater)
-        self._worker.error.connect(self._worker.deleteLater)
         progress.canceled.connect(self._on_restore_cancel)
         self._worker.start()
+
+    @Slot()
+    def _on_restore_worker_finished(self):
+        self._worker = None
 
     def _on_restore_progress(self, progress: QProgressDialog, success: int, failed: int, status: str):
         progress.setLabelText(status)
@@ -402,7 +412,6 @@ class AppCore(QObject):
         logger.info("Session restored: %s (%d/%d)", name, success, failed)
         if failed_paths:
             self._show_failed_paths_dialog(failed_paths)
-        self._worker = None
 
     def _show_failed_paths_dialog(self, failed_paths: list[str]):
         title = self._lang_mgr.t("Main", "SkippedPathsTitle")
@@ -421,7 +430,6 @@ class AppCore(QObject):
             error_msg,
             QSystemTrayIcon.MessageIcon.Critical,
             NOTIFY_DURATION_ERROR)
-        self._worker = None
 
     def manage_sessions(self):
         dlg = ManageDialog(
@@ -545,5 +553,8 @@ class AppCore(QObject):
     def quit_app(self):
         logger.info("Application quitting")
         self._auto_save_timer.stop()
+        if self._worker is not None:
+            self._worker.requestInterruption()
+            self._worker.wait()
         self._hk_manager.unregister_all()
         QApplication.instance().quit()
