@@ -16,7 +16,7 @@ from app.constants import (
     AUTOSAVE_DEFAULT_INTERVAL, AUTOSAVE_DEFAULT_MAX_COUNT, LOG_DEFAULT_MAX_ENTRIES,
     AUTOSAVE_INTERVAL_MIN, AUTOSAVE_INTERVAL_MAX,
     AUTOSAVE_MAX_COUNT_MIN, AUTOSAVE_MAX_COUNT_MAX,
-    LOG_MAX_ENTRIES_MIN, LOG_MAX_ENTRIES_MAX,
+    LOG_MAX_ENTRIES_MIN, LOG_MAX_ENTRIES_MAX, RESTORE_TARGETS,
 )
 
 logger = get_logger(__name__)
@@ -71,6 +71,8 @@ def _validate_bool(value: str, default: bool) -> bool:
 DEFAULT_CONFIG = {
     "Language": "zh_CN",
     "KeepRestoreMenuOpen": "false",
+    "RestoreTarget": "default",
+    "ArkeExecutable": "",
     "SaveSession": "Ctrl+Shift+S",
     "QuickRestore": "Ctrl+Shift+R",
     "AutoSaveEnabled": "true",
@@ -92,6 +94,10 @@ def load_config() -> dict:
             cfg["Language"] = raw["General"].get("Language", "zh_CN")
             cfg["KeepRestoreMenuOpen"] = raw["General"].get(
                 "KeepRestoreMenuOpen", "false")
+            target = raw["General"].get("RestoreTarget", "default")
+            if target in RESTORE_TARGETS:
+                cfg["RestoreTarget"] = target
+            cfg["ArkeExecutable"] = raw["General"].get("ArkeExecutable", "").strip()
         if "Hotkeys" in raw:
             cfg["SaveSession"] = raw["Hotkeys"].get("SaveSession", "Ctrl+Shift+S")
             cfg["QuickRestore"] = raw["Hotkeys"].get("QuickRestore", "Ctrl+Shift+R")
@@ -131,6 +137,8 @@ def save_config(cfg: dict):
         cp.add_section("General")
         cp.set("General", "Language", cfg["Language"])
         cp.set("General", "KeepRestoreMenuOpen", cfg["KeepRestoreMenuOpen"])
+        cp.set("General", "RestoreTarget", cfg.get("RestoreTarget", "default"))
+        cp.set("General", "ArkeExecutable", cfg.get("ArkeExecutable", ""))
         cp.add_section("Hotkeys")
         cp.set("Hotkeys", "SaveSession", cfg["SaveSession"])
         cp.set("Hotkeys", "QuickRestore", cfg["QuickRestore"])

@@ -41,3 +41,4 @@ AUTOSAVE_MAX_COUNT_MAX = 999        # 保留会话数最大值
 LOG_DEFAULT_MAX_ENTRIES = 20        # 默认最多保留的日志文件数
 LOG_MAX_ENTRIES_MIN = 5             # 日志文件数最小值
 LOG_MAX_ENTRIES_MAX = 200           # 日志文件数最大值
+RESTORE_TARGETS = ("default", "explorer", "arke")

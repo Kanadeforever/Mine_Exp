@@ -63,6 +63,8 @@ class TestSaveLoadConfig:
             "KeepRestoreMenuOpen": "true",
             "SaveSession": "Alt+1",
             "QuickRestore": "Alt+2",
+            "RestoreTarget": "arke",
+            "ArkeExecutable": r"D:\便携应用\arke-0.14.0.exe",
             "AutoSaveEnabled": "true",
             "AutoSaveInterval": "30",
             "AutoSaveMaxCount": "10",

@@ -15,14 +15,17 @@ import ctypes
 import ctypes.wintypes
 import os
 import time
+import winreg
 from pathlib import Path
 from datetime import datetime
 from typing import Callable
 
 import pythoncom
 import win32com.client
+from win32com.shell import shell as native_shell, shellcon
 
-from app.config_manager import SESSION_DIR
+from app import arke
+from app.config_manager import SESSION_DIR, load_config
 from app.logger import get_logger
 from app.constants import (
     WAIT_TIMEOUT, WAIT_INTERVAL,
@@ -663,6 +666,7 @@ def get_open_windows(*, strict: bool = False) -> list[dict]:
                 item = {
                     "Path": str(self_path),
                     "GroupId": hwnd_to_gid[hwnd],
+                    "Source": "explorer",
                 }
                 item.update(geometry_by_hwnd[hwnd])
                 results.append(item)
@@ -680,6 +684,28 @@ def get_open_windows(*, strict: bool = False) -> list[dict]:
     finally:
         if com_initialized:
             pythoncom.CoUninitialize()
+    try:
+        for hwnd, window in arke.state(strict=strict).items():
+            geometry = _capture_window_geometry(hwnd, None)
+            for index, tab in enumerate(window.get("tabs", [])):
+                panes = tab.get("panes", [])
+                if len(panes) != 1:
+                    continue
+                location = panes[0].get("location", {})
+                if location.get("kind") == "folder" and location.get("path"):
+                    results.append({
+                        "Path": location["path"],
+                        "GroupId": next_gid,
+                        "Source": "arke",
+                        "TabIndex": index,
+                        "ActiveTab": tab.get("active", False),
+                        **geometry,
+                    })
+            next_gid += 1
+    except Exception:
+        logger.exception("Failed to read Arke windows")
+        if strict:
+            raise
     return results
 
 
@@ -750,6 +776,8 @@ def _restore_group_items(
     items: list[dict],
     shell,
     restored_windows: list[tuple[int, dict]] | None = None,
+    *,
+    force_explorer: bool = False,
 ) -> tuple[list[int], list[int]]:
     """恢复同一标签组；标签恢复失败时不拆成独立窗口。"""
     success, failed = [], []
@@ -769,7 +797,10 @@ def _restore_group_items(
             return success, list(range(len(items)))
         existing_hwnd = _find_existing_window_hwnd(
             first_path, shell, existing_hwnds)
-        shell.Open(first_path)
+        if force_explorer:
+            _open_native_explorer(first_path)
+        else:
+            shell.Open(first_path)
         hwnd = _wait_for_window_hwnd(
             first_path,
             timeout=(
@@ -813,6 +844,85 @@ def _restore_group_items(
     return success, failed
 
 
+def _open_native_explorer(path):
+    """使用 Windows 自带的 Folder 类打开 Shell 项目。"""
+    item, _ = native_shell.SHParseDisplayName(path, 0)
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"Software\Classes\Folder") as folder_class:
+        native_shell.ShellExecuteEx(
+            fMask=(shellcon.SEE_MASK_CLASSKEY | shellcon.SEE_MASK_IDLIST
+                   | shellcon.SEE_MASK_FLAG_DDEWAIT | shellcon.SEE_MASK_FLAG_NO_UI),
+            hkeyClass=int(folder_class), lpIDList=item, lpVerb="open", nShow=_SW_SHOWNORMAL,
+        )
+
+
+def _restore_items(data, progress_callback, cancel_check):
+    groups = {}
+    for index, item in enumerate(data):
+        group = item.get("GroupId")
+        key = ("item", index) if group is None else (item.get("Source", "explorer"), group)
+        groups.setdefault(key, []).append(item)
+
+    config = load_config()
+    target = config["RestoreTarget"]
+    arke_exe = config["ArkeExecutable"]
+    com_initialized = _init_com()
+    shell = None
+    all_ok = all_fail = processed = 0
+    failed_paths = []
+    restored_windows = []
+    try:
+        for group in groups.values():
+            if cancel_check and cancel_check():
+                break
+            if all("TabIndex" in item for item in group):
+                group.sort(key=lambda item: item["TabIndex"])
+            path = str(group[0].get("Path", ""))
+            handler, associated = arke.folder_handler(path)
+            selected = handler if target == "default" else target
+            try:
+                if selected == "arke":
+                    exe = arke.find_executable(arke_exe, associated)
+                    hwnd, ok = arke.restore_group(group, exe, cancel_check)
+                    fail = [i for i in range(len(group)) if i not in ok]
+                    if hwnd and ok:
+                        item = group[ok[0]]
+                        _apply_window_geometry(hwnd, item)
+                        restored_windows.append((hwnd, item))
+                elif selected == "shell":
+                    ok, fail = [], []
+                    for i, item in enumerate(group):
+                        folder = str(item.get("Path", ""))
+                        try:
+                            if not folder or not Path(folder).is_dir():
+                                raise OSError("Folder is unavailable")
+                            os.startfile(folder)
+                            ok.append(i)
+                        except OSError:
+                            fail.append(i)
+                else:
+                    if shell is None:
+                        shell = _get_shell()
+                    ok, fail = _restore_group_items(
+                        group, shell, restored_windows, force_explorer=handler != "explorer",
+                    )
+            except OSError as e:
+                logger.warning("Failed to restore window in %s: %s", selected, e)
+                ok, fail = [], list(range(len(group)))
+
+            all_ok += len(ok)
+            all_fail += len(fail)
+            failed_paths.extend(str(group[i]["Path"]) for i in fail if group[i].get("Path"))
+            processed += len(group)
+            if progress_callback:
+                progress_callback(all_ok, all_fail,
+                                  f"[{processed}/{len(data)}] {group[-1].get('Path') or '(empty)'}")
+        _reapply_window_geometries(restored_windows)
+    finally:
+        if com_initialized:
+            pythoncom.CoUninitialize()
+    return all_ok, all_fail, failed_paths
+
+
 def restore_session(
     name: str,
     progress_callback: Callable[[int, int, str], None] | None = None,
@@ -849,48 +959,7 @@ def restore_session(
     total = len(data)
     logger.info("Restoring session: %s (%d windows)", name, total)
 
-    # 按 GroupId 分组（无 GroupId 的条目各自独立成组）
-    groups: list[list[dict]] = []
-    _fallback = -1
-    for item in data:
-        gid = item.get("GroupId")
-        if gid is None:
-            gid = _fallback; _fallback -= 1
-        added = False
-        for g in groups:
-            if g[0].get("GroupId") == gid:
-                g.append(item); added = True; break
-        if not added:
-            groups.append([item])
-
-    com_initialized = _init_com()
-    try:
-        shell = _get_shell()
-        all_ok, all_fail = 0, 0
-        failed_paths: list[str] = []
-        restored_windows: list[tuple[int, dict]] = []
-        processed = 0
-        for group in groups:
-            if cancel_check and cancel_check():
-                logger.info("Restore cancelled at %d/%d", processed, total)
-                break
-            ok, fail = _restore_group_items(group, shell, restored_windows)
-            all_ok += len(ok); all_fail += len(fail)
-            for fi in fail:
-                p = str(group[fi].get("Path", ""))
-                if p: failed_paths.append(p)
-            processed += len(group)
-            if progress_callback:
-                last = group[-1] if group else {}
-                progress_callback(all_ok, all_fail,
-                    f"[{processed}/{total}] {last.get('Path', '') or '(empty)'}")
-        _reapply_window_geometries(restored_windows)
-    finally:
-        if com_initialized:
-            pythoncom.CoUninitialize()
-
-    logger.info("Session restored: %s (%d/%d)", name, all_ok, all_fail)
-    return all_ok, all_fail, failed_paths
+    return _restore_items(data, progress_callback, cancel_check)
 
 
 def session_exists(name: str) -> bool:
@@ -1009,48 +1078,7 @@ def restore_windows_from_session(
 
     logger.info("Restoring %d windows from session %s", total, name)
 
-    # 按 GroupId 分组
-    groups: list[list[dict]] = []
-    _fallback = -1
-    for item in data:
-        gid = item.get("GroupId")
-        if gid is None:
-            gid = _fallback; _fallback -= 1
-        added = False
-        for g in groups:
-            if g[0].get("GroupId") == gid:
-                g.append(item); added = True; break
-        if not added:
-            groups.append([item])
-
-    com_initialized = _init_com()
-    try:
-        shell = _get_shell()
-        all_ok, all_fail = 0, 0
-        failed_paths: list[str] = []
-        restored_windows: list[tuple[int, dict]] = []
-        processed = 0
-        for group in groups:
-            if cancel_check and cancel_check():
-                logger.info("Restore cancelled at %d/%d", processed, total)
-                break
-            ok, fail = _restore_group_items(group, shell, restored_windows)
-            all_ok += len(ok); all_fail += len(fail)
-            for fi in fail:
-                p = str(group[fi].get("Path", ""))
-                if p: failed_paths.append(p)
-            processed += len(group)
-            if progress_callback:
-                last = group[-1] if group else {}
-                progress_callback(all_ok, all_fail,
-                    f"[{processed}/{total}] {last.get('Path', '') or '(empty)'}")
-        _reapply_window_geometries(restored_windows)
-    finally:
-        if com_initialized:
-            pythoncom.CoUninitialize()
-
-    logger.info("Session restored: %s (%d/%d)", name, all_ok, all_fail)
-    return all_ok, all_fail, failed_paths
+    return _restore_items(data, progress_callback, cancel_check)
 
 
 def update_window_path(name: str, index: int, new_path: str) -> bool:

@@ -6,7 +6,7 @@ settings_dialog.py
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QFormLayout,
     QTabWidget, QWidget, QLabel, QComboBox, QPushButton,
-    QCheckBox, QSpinBox,
+    QCheckBox, QSpinBox, QFileDialog,
 )
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLineEdit
@@ -16,7 +16,7 @@ from app.logger import get_logger
 from app.constants import (
     AUTOSAVE_INTERVAL_MIN, AUTOSAVE_INTERVAL_MAX,
     AUTOSAVE_MAX_COUNT_MIN, AUTOSAVE_MAX_COUNT_MAX,
-    LOG_MAX_ENTRIES_MIN, LOG_MAX_ENTRIES_MAX,
+    LOG_MAX_ENTRIES_MIN, LOG_MAX_ENTRIES_MAX, RESTORE_TARGETS,
 )
 
 logger = get_logger(__name__)
@@ -157,6 +157,22 @@ class SettingsDialog(QDialog):
         self.lang_combo.setCurrentIndex(idx)
         fl.addRow(self._lm.t("Settings", "LangLabel") + ":", self.lang_combo)
 
+        self.restore_target = QComboBox()
+        for target in RESTORE_TARGETS:
+            self.restore_target.addItem(self._lm.t("Settings", f"RestoreTarget_{target}"), target)
+        self.restore_target.setCurrentIndex(max(0, self.restore_target.findData(
+            self._cfg.get("RestoreTarget", "default"))))
+        fl.addRow(self._lm.t("Settings", "RestoreTarget"), self.restore_target)
+
+        arke_path_row = QHBoxLayout()
+        self.arke_path = QLineEdit(self._cfg.get("ArkeExecutable", ""))
+        self.arke_path.setPlaceholderText(self._lm.t("Settings", "ArkeAutoDetect"))
+        arke_path_row.addWidget(self.arke_path)
+        browse = QPushButton(self._lm.t("Settings", "BrowseExecutable"))
+        browse.clicked.connect(self._browse_arke_executable)
+        arke_path_row.addWidget(browse)
+        fl.addRow(self._lm.t("Settings", "ArkeExecutable"), arke_path_row)
+
         self.keep_restore_menu_open_cb = QCheckBox(
             self._lm.t("Settings", "KeepRestoreMenuOpen"))
         self.keep_restore_menu_open_cb.setChecked(
@@ -242,6 +258,13 @@ class SettingsDialog(QDialog):
         btn_row.addWidget(close_btn)
         layout.addLayout(btn_row)
 
+    def _browse_arke_executable(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, self._lm.t("Settings", "ArkeExecutable"), self.arke_path.text(), "*.exe",
+        )
+        if path:
+            self.arke_path.setText(path)
+
     def _on_auto_save_toggled(self, checked: bool):
         self._update_auto_save_enabled()
 
@@ -253,6 +276,8 @@ class SettingsDialog(QDialog):
     def get_config(self) -> dict:
         return {
             "Language": self.lang_combo.currentText(),
+            "RestoreTarget": self.restore_target.currentData(),
+            "ArkeExecutable": self.arke_path.text().strip(),
             "KeepRestoreMenuOpen": (
                 "true" if self.keep_restore_menu_open_cb.isChecked() else "false"),
             "SaveSession": self.hk_save.text(),
