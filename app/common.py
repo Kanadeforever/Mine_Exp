@@ -8,6 +8,9 @@ import configparser
 from pathlib import Path
 
 
+APP_ICON_PATH = Path(__file__).resolve().parent / "resources" / "icon.ico"
+
+
 def get_base_dir() -> Path:
     """获取程序所在目录（兼容脚本和 PyInstaller 打包）"""
     if getattr(sys, 'frozen', False):

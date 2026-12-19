@@ -44,9 +44,10 @@ def keep_runtime_file(entry):
     if name.startswith("pyside6/translations/"):
         return False
 
-    # 仅运行在 Windows 桌面；保留平台插件和原生 Windows 11 样式。
+    # 保留 Windows 平台、原生样式和应用 ICO 图标所需的插件。
     if name.startswith("pyside6/plugins/"):
         return name in {
+            "pyside6/plugins/imageformats/qico.dll",
             "pyside6/plugins/platforms/qwindows.dll",
             "pyside6/plugins/styles/qmodernwindowsstyle.dll",
         }

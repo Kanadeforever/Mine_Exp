@@ -17,7 +17,8 @@ from app.language_manager import LanguageManager
 from app import session_manager as sm
 from app.settings_dialog import SettingsDialog
 from app.manage_dialog import ManageDialog
-from app.config_manager import load_config, save_config, BASE_DIR, LANGUAGE_DIR, SESSION_DIR
+from app.common import APP_ICON_PATH
+from app.config_manager import load_config, save_config, LANGUAGE_DIR, SESSION_DIR
 from app.logger import get_logger, set_language_manager, configure_logging
 from app.hotkey_manager import HotkeyManager, WinHotkeyFilter
 from app.constants import (
@@ -208,14 +209,10 @@ class AppCore(QObject):
 
     def _setup_tray(self):
         self.tray_icon = QSystemTrayIcon()
-        icon_path = BASE_DIR / "app" / "resources" / "icon.png"
-        if icon_path.exists():
-            self.tray_icon.setIcon(QIcon(str(icon_path)))
-        else:
-            self.tray_icon.setIcon(
-                QApplication.instance().style().standardIcon(
-                    QStyle.StandardPixmap.SP_ComputerIcon)
-            )
+        icon = QIcon(str(APP_ICON_PATH))
+        if icon.isNull():
+            icon = QApplication.instance().style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon)
+        self.tray_icon.setIcon(icon)
         self.tray_icon.setToolTip(
             self._lang_mgr.t("Tray", "Tooltip") or "ExplorerSessionSaver")
 
