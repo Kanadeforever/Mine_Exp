@@ -34,7 +34,7 @@ def test_restore_routes_old_sessions_by_current_setting(
     monkeypatch.setattr(sm, "_reapply_window_geometries", lambda *args: None)
     calls = []
 
-    def restore_arke(group, exe, cancel):
+    def restore_arke(group, exe, cancel, *, used_hwnds):
         calls.append(("arke", group, exe))
         return 101, [0, 1]
 
@@ -84,7 +84,7 @@ def test_arke_open_accepts_a_startup_page_between_folder_tabs(monkeypatch, tmp_p
     first.mkdir()
     second.mkdir()
     tabs = [{"panes": [{"location": {"kind": "folder", "path": str(first)}}]}]
-    monkeypatch.setattr(arke, "_new_folder_window", lambda *args: (101, 0))
+    monkeypatch.setattr(arke, "_new_folder_window", lambda *args: (101, 0, False))
     monkeypatch.setattr(arke, "_window_state", lambda hwnd: {"tabs": tabs})
 
     def request(hwnd, cmd, *, path, new_tab):
@@ -95,6 +95,54 @@ def test_arke_open_accepts_a_startup_page_between_folder_tabs(monkeypatch, tmp_p
 
     monkeypatch.setattr(arke, "request", request)
     assert arke.restore_group([{"Path": str(first)}, {"Path": str(second)}], "") == (101, [0, 1])
+
+
+@pytest.mark.parametrize("cold", [False, True])
+def test_restore_reuses_arke_window_with_all_saved_tabs(monkeypatch, tmp_path, cold):
+    folders = [tmp_path / name for name in ("first", "second")]
+    for folder in folders:
+        folder.mkdir()
+    paths = list(map(str, folders))
+    windows = {
+        101: {"tabs": [{"panes": [{"location": {"kind": "folder", "path": path}}]}
+                       for path in paths]},
+        102: {"tabs": [{"panes": [{"location": {"kind": "folder", "path": paths[0]}}]}]},
+    }
+    running = {} if cold else windows
+
+    def launch(command, **kwargs):
+        nonlocal running
+        assert command == ["arke.exe", "--new-window"]
+        running = windows
+
+    def do_not_open(*args, **kwargs):
+        pytest.fail("Restoring an existing group must not create windows or tabs")
+
+    monkeypatch.setattr(arke, "state", lambda: running)
+    monkeypatch.setattr(arke, "_STARTUP_SETTLE", 0)
+    monkeypatch.setattr(arke.subprocess, "Popen", launch if cold else do_not_open)
+    monkeypatch.setattr(arke, "request", do_not_open)
+    assert arke.restore_group([{"Path": path} for path in paths], "arke.exe") == (101, [0, 1])
+
+
+def test_arke_restores_two_identical_groups_to_distinct_windows(monkeypatch, tmp_path):
+    path = str(tmp_path)
+    window = {"tabs": [{"active": True, "panes": [
+        {"location": {"kind": "folder", "path": path}},
+    ]}]}
+    windows = {101: window}
+    monkeypatch.setattr(arke, "state", lambda: windows.copy())
+
+    def request(hwnd, cmd, *, id):
+        assert (hwnd, cmd, id) == (101, "run", "new_window")
+        windows[102] = window
+        return {"ok": True}
+
+    monkeypatch.setattr(arke, "request", request)
+    items = [{"Path": path}]
+    assert arke.restore_group(items, "") == (101, [0])
+    assert arke.restore_group(items, "", used_hwnds={101}) == (102, [0])
+    assert arke.restore_group(items, "") == (101, [0])
 
 
 def test_folder_handler_recognizes_arke_com_registration(monkeypatch):

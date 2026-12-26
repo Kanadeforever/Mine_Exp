@@ -233,8 +233,9 @@ def _wait_for(get_result, cancel_check, timeout=WAIT_TIMEOUT):
     return None
 
 
-def restore_group(items, exe, cancel_check=None):
-    """恢复同一窗口的目录，返回新窗口句柄及实际恢复成功的条目索引。"""
+def restore_group(items, exe, cancel_check=None, *, used_hwnds=()):
+    """恢复同一窗口的目录，返回目标窗口句柄及实际恢复成功的条目索引。"""
+    saved_paths = [_path_key(str(item.get("Path", ""))) for item in items]
     success = []
     first_folder = 0
     hwnd = None
@@ -245,10 +246,13 @@ def restore_group(items, exe, cancel_check=None):
         if not os.path.isabs(path) or (not path.startswith("\\\\") and not Path(path).is_dir()):
             continue
         if hwnd is None:
-            opened = _new_folder_window(exe, path, cancel_check)
+            opened = _new_folder_window(exe, path, cancel_check, saved_paths, used_hwnds)
             if opened is None:
                 break
-            hwnd, first_folder = opened
+            hwnd, first_folder, reused = opened
+            if reused:
+                success = list(range(len(items)))
+                break
         else:
             before = _folder_keys(_window_state(hwnd))
             if not before:
@@ -263,13 +267,18 @@ def restore_group(items, exe, cancel_check=None):
             if not found:
                 break
         success.append(index)
-    if hwnd and len(success) > 1:
+    if hwnd and success:
         active = next((i for i, index in enumerate(success) if items[index].get("ActiveTab")), None)
-        folder_tabs = [i for i, path in enumerate(_folder_paths(_window_state(hwnd))) if path]
-        if active is not None and len(folder_tabs) >= first_folder + len(success):
-            last = folder_tabs[first_folder + len(success) - 1]
+        if active is None:
+            return hwnd, success
+        window = _window_state(hwnd)
+        tabs = window.get("tabs", [])
+        folder_tabs = [i for i, path in enumerate(_folder_paths(window)) if path]
+        current = next((i for i, tab in enumerate(tabs) if tab.get("active")), None)
+        if current is not None and len(folder_tabs) >= first_folder + len(success):
             target = folder_tabs[first_folder + active]
-            for i in range(last - 1, target - 1, -1):
+            for step in range(1, (current - target) % len(tabs) + 1):
+                i = (current - step) % len(tabs)
                 if cancel_check and cancel_check():
                     break
                 if not request(hwnd, "run", id="prev_tab").get("ok"):
@@ -292,16 +301,18 @@ def _folder_keys(window):
     return [_path_key(path) for path in _folder_paths(window) if path]
 
 
-def _new_folder_window(exe, path, cancel_check):
+def _new_folder_window(exe, path, cancel_check, saved_paths, used_hwnds):
     def new_window(previous):
         windows = [(hwnd, window) for hwnd, window in state().items() if hwnd not in previous]
         return windows[0] if len(windows) == 1 else None
 
     before = state()
+    cold = not before
     if not before:
         if not exe:
             raise OSError("Arke executable not found")
-        subprocess.Popen([exe, "--new-window", path], stdin=subprocess.DEVNULL,
+        # 不附带目录，让 Arke 先续开自己的会话，以免启动时顺带创建重复窗口。
+        subprocess.Popen([exe, "--new-window"], stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         last = None
         changed_at = time.monotonic()
@@ -320,17 +331,25 @@ def _new_folder_window(exe, path, cancel_check):
         if not opened:
             return None
         before = opened
-        if len(opened) == 1:
-            hwnd, window = next(iter(opened.items()))
-            if _folder_keys(window) == [_path_key(path)]:
-                return hwnd, 0
-        # 冷启动可能同时续开最近会话。把这些窗口作为已有窗口，另外创建一组。
+    for hwnd, window in before.items():
+        if hwnd not in used_hwnds and _folder_keys(window) == saved_paths:
+            return hwnd, 0, True
     if cancel_check and cancel_check():
         return None
-    host = next(iter(before))
-    if not request(host, "run", id="new_window").get("ok"):
-        return None
-    opened = _wait_for(lambda: new_window(before), cancel_check, _WINDOW_TIMEOUT)
+    opened = None
+    if cold and len(before) == 1:
+        hwnd, window = next(iter(before.items()))
+        tabs = window.get("tabs", [])
+        # 启动后的主页可以直接作为第一个恢复窗口使用。
+        if any(tab.get("active") and len(tab.get("panes", [])) == 1
+               and tab["panes"][0]["location"]["kind"] == "home" for tab in tabs):
+            if not _folder_keys(window):
+                opened = hwnd, window
+    if opened is None:
+        host = next(iter(before))
+        if not request(host, "run", id="new_window").get("ok"):
+            return None
+        opened = _wait_for(lambda: new_window(before), cancel_check, _WINDOW_TIMEOUT)
     if opened is None:
         return None
     hwnd, window = opened
@@ -349,4 +368,4 @@ def _new_folder_window(exe, path, cancel_check):
 
         if not _wait_for(navigated, cancel_check):
             return None
-    return hwnd, sum(bool(folder) for folder in folders[:tab_index])
+    return hwnd, sum(bool(folder) for folder in folders[:tab_index]), False

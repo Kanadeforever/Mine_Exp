@@ -247,7 +247,7 @@ class TestAccurateRestore:
     def test_drive_path_is_delegated_to_shell_when_pathlib_cannot_see_it(self):
         assert sm._path_accessible("Z:\\komgalibrary\\Manga\\Doujinshi") is True
 
-    def test_restore_reuses_already_open_path_when_no_new_window_appears(
+    def test_restore_reuses_matching_explorer_window_without_opening_another(
         self, monkeypatch,
     ):
         path = "Z:\\komgalibrary\\Manga\\Doujinshi"
@@ -263,7 +263,7 @@ class TestAccurateRestore:
 
         success, failed = sm._restore_group_items([{"Path": path}], shell)
 
-        assert shell.opened == [path]
+        assert shell.opened == []
         assert applied == [100]
         assert success == [0]
         assert failed == []

@@ -53,7 +53,6 @@ _FIRST_WINDOW_READY_TIMEOUT = 10.0
 _FIRST_WINDOW_STABLE_DURATION = 1.2
 _TAB_CREATE_TIMEOUT = 3.0
 _TAB_NAVIGATE_TIMEOUT = 3.5
-_EXISTING_WINDOW_REUSE_TIMEOUT = 1.5
 _GEOMETRY_REAPPLY_DELAY = 0.65
 _MIN_RELIABLE_WINDOW_WIDTH = 480
 _MIN_RELIABLE_WINDOW_HEIGHT = 320
@@ -410,19 +409,26 @@ def _path_accessible(path_str: str) -> bool:
     return Path(path_str).exists()
 
 
-def _find_existing_window_hwnd(path_str: str, shell, hwnds: set[int]) -> int | None:
-    """在恢复前已有的 Explorer 窗口/标签中查找目标路径。"""
+def _find_existing_window_hwnd(paths: list[str], shell, hwnds: set[int]) -> int | None:
+    """查找拥有同一组标签的 Explorer 窗口。"""
+    by_window = {}
     try:
         for window in shell.Windows():
             try:
                 hwnd = int(window.HWND)
-                if (hwnd in hwnds and _is_valid_window(hwnd)
-                        and _browser_matches_path(window, path_str)):
-                    return hwnd
+                if hwnd in hwnds:
+                    by_window.setdefault(hwnd, []).append(_get_browser_path(window))
             except Exception:
                 continue
     except Exception as e:
         logger.debug("Error finding existing Explorer window: %s", e)
+        return None
+    for hwnd, open_paths in by_window.items():
+        if (len(open_paths) == len(paths)
+                and all(actual and target and _paths_equal(actual, target)
+                        for actual, target in zip(open_paths, paths))
+                and _is_valid_window(hwnd)):
+            return hwnd
     return None
 
 
@@ -795,25 +801,23 @@ def _restore_group_items(
         existing_hwnds = _capture_explorer_hwnds(shell)
         if existing_hwnds is None:
             return success, list(range(len(items)))
+        used_hwnds = {hwnd for hwnd, _ in restored_windows or []}
         existing_hwnd = _find_existing_window_hwnd(
-            first_path, shell, existing_hwnds)
+            [str(item.get("Path", "")) for item in items], shell, existing_hwnds - used_hwnds)
+        if existing_hwnd is not None:
+            _apply_window_geometry(existing_hwnd, first)
+            if restored_windows is not None:
+                restored_windows.append((existing_hwnd, first))
+            return list(range(len(items))), failed
         if force_explorer:
             _open_native_explorer(first_path)
         else:
             shell.Open(first_path)
         hwnd = _wait_for_window_hwnd(
             first_path,
-            timeout=(
-                min(WAIT_TIMEOUT, _EXISTING_WINDOW_REUSE_TIMEOUT)
-                if existing_hwnd is not None else WAIT_TIMEOUT),
             shell=shell,
             existing_hwnds=existing_hwnds,
         )
-        reused_existing = False
-        if hwnd is None and existing_hwnd is not None and _is_valid_window(existing_hwnd):
-            hwnd = existing_hwnd
-            reused_existing = True
-            logger.info("Reusing existing Explorer window for path: %s", first_path)
         if hwnd is None:
             return success, list(range(len(items)))
         _apply_window_geometry(hwnd, first)
@@ -824,8 +828,7 @@ def _restore_group_items(
         logger.warning("Failed to restore window %s: %s", first_path, e)
         return success, list(range(len(items)))
 
-    if (len(items) > 1 and not reused_existing
-            and not _wait_for_first_window_ready(shell, hwnd, first_path)):
+    if len(items) > 1 and not _wait_for_first_window_ready(shell, hwnd, first_path):
         logger.warning("First Explorer window did not become ready: %s", first_path)
         return success, list(range(1, len(items)))
 
@@ -882,7 +885,10 @@ def _restore_items(data, progress_callback, cancel_check):
             try:
                 if selected == "arke":
                     exe = arke.find_executable(arke_exe, associated)
-                    hwnd, ok = arke.restore_group(group, exe, cancel_check)
+                    hwnd, ok = arke.restore_group(
+                        group, exe, cancel_check,
+                        used_hwnds={hwnd for hwnd, _ in restored_windows},
+                    )
                     fail = [i for i in range(len(group)) if i not in ok]
                     if hwnd and ok:
                         item = group[ok[0]]
